@@ -1210,11 +1210,16 @@ uint8_t* d_find_property(uint8_t* type, uint8_t* name) {
     // FindProperty goes in early (early_find_property), ahead of hook_game's checks: a page the game builds in those
     // seconds (the HUD, for a player straight from the title into the world) waits for them, on its loading screen,
     // rather than being built without the platform's values for the whole session.
-    if (g_props_state.load() == 0) {
+    // Held once at most: after a wait that ran out, the game isn't held again this session (it was the game's thread,
+    // up to 15 s each time it asked).
+    static std::atomic<bool> gave_up{false};
+    if (g_props_state.load() == 0 && !gave_up.load()) {
         const ULONGLONG t0 = GetTickCount64();
         while (g_props_state.load() == 0 && GetTickCount64() - t0 < 15000) Sleep(10);
+        if (g_props_state.load() == 0) gave_up = true;
         if (!g_find_held_said.exchange(true))
-            slog("the game asked for " + narrow(n) + " before the platform's checks were done: held it " + std::to_string(GetTickCount64() - t0) + " ms");
+            slog("the game asked for " + narrow(n) + " before the platform's checks were done: held it " + std::to_string(GetTickCount64() - t0) + " ms" +
+                 (gave_up.load() ? " (not done; it isn't held again)" : ""));
     }
     if (g_props_state.load() != 1) return nullptr;
     if (std::wcscmp(n, L"FH2Mod_RestartNotice") == 0) return notice_descriptor();
@@ -3792,6 +3797,10 @@ bool g_wait_hooked = false;   // the free-roam map button hooked (open_map, fast
 constexpr const char* kCloseSticky = "CarMeetEnteredViaQuitShowdownForSolo";
 std::atomic<bool> g_close_wanted{false};
 void* g_box_choosing = nullptr;   // in a mod's box's on_choose: the page under the box (close_menus from there)
+// The game's std::string (MSVC's): 16 bytes of text or a pointer to it, the size at +0x10 and the capacity at +0x18,
+// the text on the heap when the capacity is 16 or more. The game reads it so itself (game+0x1333453: cmp [rdi+0x18],
+// 0x10; jb, the buffer; else the pointer at +0). 0x14087ECA0 and 0x1418A0170 are given one, as States::AddSticky gives
+// them its stateflow attributes.
 struct MsvcStr {
     union {
         char buf[16];
@@ -3806,8 +3815,72 @@ MsvcStr msvc_str(const char* t) {
     else m.ptr = t, m.cap = m.size;
     return m;
 }
-bool set_close_sticky() {
-    MsvcStr name = msvc_str(kCloseSticky), data = msvc_str("true");
+// The game functions close_menus, open_map and fast_travel call directly (not through a hook), checked byte for byte
+// as hook_game checks its own (code_matches), as the platform's hooks go in (hook_hub): a set that doesn't match turns
+// its features off for the session, with a log line. The functions' first bytes; for the two globals, a load of the
+// global followed by the call the platform makes with it, where the game does the same.
+struct CodeBytes {
+    uintptr_t rva;
+    std::vector<uint8_t> bytes;
+    const char* what;
+};
+std::vector<uint8_t> rip_load_then_call(uintptr_t at, uintptr_t global, uintptr_t callee) {   // mov rcx, [rip+g]; call f
+    std::vector<uint8_t> b = {0x48, 0x8B, 0x0D, 0, 0, 0, 0, 0xE8, 0, 0, 0, 0};
+    const int32_t g = static_cast<int32_t>(global - (at + 7)), c = static_cast<int32_t>(callee - (at + 12));
+    std::memcpy(&b[3], &g, 4);
+    std::memcpy(&b[8], &c, 4);
+    return b;
+}
+bool code_set_matches(const std::vector<CodeBytes>& set, const char* features) {
+    for (const CodeBytes& c : set)
+        if (!code_matches(c.rva, c.bytes.data(), c.bytes.size())) {
+            char b[16];
+            std::snprintf(b, sizeof b, "%llX", static_cast<unsigned long long>(c.rva));
+            slog(std::string("the game's code at game+") + b + " (" + c.what + ") doesn't look as expected; no " + features + " this session");
+            return false;
+        }
+    return true;
+}
+std::atomic<bool> g_sticky_code{false};       // the sticky's functions (close_menus, fast_travel)
+std::atomic<bool> g_transition_code{false};   // firing WaitForPause's onMap (open_map, fast_travel)
+std::atomic<bool> g_travel_code{false};       // FastTravelModule (fast_travel)
+void check_called_code() {
+    g_sticky_code = code_set_matches(
+        {
+            {0x087ECA0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x30}, "a sticky's id from its name"},
+            {0x18A1F60, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20}, "the value types"},
+            {0x189FF70, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x8B, 0x19, 0x4C, 0x8B, 0xD2}, "a value type by its name"},
+            {0x18A0170, {0x48, 0x89, 0x6C, 0x24, 0x18, 0x56, 0x57, 0x41, 0x57, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00}, "a value parsed"},
+            {0x18A20A0, {0x48, 0x83, 0xEC, 0x28, 0x48, 0x83, 0x39, 0x00, 0x74, 0x1B}, "a value checked"},
+            {0x1898190, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x02, 0x48, 0x8B, 0xD9}, "a value copied"},
+            {0x0940720, {0x4C, 0x89, 0x44, 0x24, 0x18, 0x89, 0x54, 0x24, 0x10, 0x53, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x30}, "a sticky stored"},
+            // States::AddSticky's own: the UI manager (*0x1434E43B8) loaded, and the sticky stored in it
+            {0x0945960, rip_load_then_call(0x0945960, 0x34E43B8, 0x0940720), "the UI manager's stickies"},
+        },
+        "close_menus or fast_travel");
+    g_transition_code = code_set_matches(
+        {
+            {0x1925260, {0x48, 0x83, 0x7A, 0x10, 0x00, 0x8B, 0x0D}, "a behaviour's transition fired"},
+            {0x19281B0, {0x8B, 0x0D, 0x22, 0x6A, 0xC2, 0x01, 0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00, 0x00}, "a transition taken this update"},
+        },
+        "open_map or fast_travel");
+    g_travel_code = code_set_matches(
+        {
+            {0x08CA820, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x49, 0x08, 0x48, 0x8B, 0xDA}, "FastTravelModule from the event bus"},
+            // the game's own: the event bus (*0x1434C0F40) loaded and the module asked of it
+            {0x08D173D, rip_load_then_call(0x08D173D, 0x34C0F40, 0x08CA820), "the event bus"},
+        },
+        "fast_travel");
+}
+
+// The sticky set to true (close_menus, fast_travel: the flow takes its way and clears it) or false (taken back where the
+// flow didn't run: the page didn't go back, the event wasn't fired). Only with g_sticky_code.
+// Set true by the platform since it last set it false. The flow's clear_sticky (its way out) can't be seen from here,
+// so this stays true after a close or fast travel that worked; back in free roam, d_wait_update sets the sticky false
+// once more either way (a no-op when the flow cleared it; the safety net when it didn't).
+std::atomic<bool> g_sticky_ours{false};
+bool set_close_sticky(bool on = true) {
+    MsvcStr name = msvc_str(kCloseSticky), data = msvc_str(on ? "true" : "false");
     int id       = -1;
     reinterpret_cast<void (*)(const MsvcStr*, int*)>(g_base + 0x087ECA0)(&name, &id);
     if (id < 0) return false;
@@ -3822,8 +3895,21 @@ bool set_close_sticky() {
         void* mgr = *reinterpret_cast<void**>(g_base + 0x34E43B8);
         if (mgr) reinterpret_cast<void (*)(void*, int, void*)>(g_base + 0x0940720)(mgr, id, v);
     }
+    // the parsed value's object released through its vtable's slot 3, as States::AddSticky releases its own after
+    // storing the copy (game+0x14094596D: mov rcx, [rsp+0x30]; test; mov rax, [rcx]; call [rax+0x18])
     if (void* o = *reinterpret_cast<void**>(var + 8)) (*reinterpret_cast<void (***)(void*)>(o))[3](o);
+    if (ok) g_sticky_ours = on;
     return ok;
+}
+// The sticky taken back (false) where the platform set it and the flow may not have cleared it: guarded, as it's the game's.
+void clear_close_sticky(const char* why) {
+    if (!g_sticky_code.load()) return;
+    __try {
+        set_close_sticky(false);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_sticky_ours = false;
+    }
+    if (why) slog(std::string("the close/travel sticky taken back: ") + why);
 }
 uintptr_t g_close_fault = 0, g_close_fault_code = 0, g_close_fault_at = 0;
 int close_filter(EXCEPTION_POINTERS* ep) {
@@ -3834,10 +3920,10 @@ int close_filter(EXCEPTION_POINTERS* ep) {
 }
 bool fire_close_guarded(void* page) {
     __try {
-        if (!set_close_sticky()) return false;
+        if (!g_sticky_code.load() || !set_close_sticky()) return false;
         void** vt = *reinterpret_cast<void***>(page);
-        reinterpret_cast<bool (*)(void*)>(vt[0x518 / 8])(page);   // back, as B
-        return true;
+        // back, as B; when it doesn't go (false), the flow never sees the sticky: taken back (fire_close)
+        return reinterpret_cast<bool (*)(void*)>(vt[0x518 / 8])(page);
     } __except (close_filter(GetExceptionInformation())) {
         char b[160];
         std::snprintf(b, sizeof b, "close_menus: fault %08llX at game+0x%llX (address %llX)", static_cast<unsigned long long>(g_close_fault_code),
@@ -3846,7 +3932,11 @@ bool fire_close_guarded(void* page) {
         return false;
     }
 }
-bool fire_close(void* page) { return fire_close_guarded(page); }
+bool fire_close(void* page) {
+    const bool ok = fire_close_guarded(page);
+    if (!ok && g_sticky_ours.load()) clear_close_sticky("the page didn't go back");
+    return ok;
+}
 
 // The Marketplace tiles' events go to a node of ours that shows the HUD page (as one of the
 // tab's pages) and comes back to the pause menu. (A HUD page can only leave by "back": an
@@ -3938,6 +4028,8 @@ bool travel_module_set(const float at[3]) {
     // event the fast travel waits on (written by hand, without it, the loading screen never went); cost 0, no credits
     alignas(16) float pos[4] = {at[0], at[1], at[2], 0};
     reinterpret_cast<void (*)(void*, const float*, int)>(g_base + 0x561F20)(sp.p, pos, 0);
+    // the shared_ptr given back released as the game releases it after the same call (game+0x1408D1767): the uses at
+    // +8, then the control block's _Destroy (vtable slot 0); the weaks at +0xC, then its _Delete_this (slot 1)
     if (uint8_t* ctrl = sp.ctrl) {
         using Fn = void (*)(void*);
         if (_InterlockedDecrement(reinterpret_cast<volatile long*>(ctrl + 8)) == 0) {
@@ -3949,7 +4041,8 @@ bool travel_module_set(const float at[3]) {
 }
 bool fire_map_guarded(void* self, int want, const float* at) {
     __try {
-        if (want == 2 && (!travel_module_set(at) || !set_close_sticky())) return false;
+        if (!g_transition_code.load()) return false;
+        if (want == 2 && (!g_travel_code.load() || !g_sticky_code.load() || !travel_module_set(at) || !set_close_sticky())) return false;
         reinterpret_cast<void (*)(void*, void*)>(g_base + 0x1925260)(self, static_cast<uint8_t*>(self) + 0x118);
         return true;
     } __except (close_filter(GetExceptionInformation())) {
@@ -3958,8 +4051,16 @@ bool fire_map_guarded(void* self, int want, const float* at) {
 }
 void d_wait_update(void* self) {
     o_wait_update(self);
+    // Back driving in free roam after the platform set the sticky: set false again (silently: the flow has normally cleared
+    // it already), so a flow that didn't run can't leave it for a later B from a mod page or the map button to act on.
+    if (g_sticky_ours.load()) clear_close_sticky(nullptr);
     const int want = g_map_want.load();
     if (!want) return;
+    if (playing_online()) {   // refused when asked; refused here too if the session went online since
+        g_map_want = 0;
+        slog(want == 2 ? "fast_travel: playing online; no fast travel" : "open_map: playing online; no map");
+        return;
+    }
     if (static_cast<int32_t>(g_map_until.load() - GetTickCount()) < 0) {
         g_map_want = 0;
         slog(want == 2 ? "fast_travel: the game wasn't driving in free roam in time; no fast travel" : "open_map: the game wasn't driving in free roam in time; no map");
@@ -3972,7 +4073,10 @@ void d_wait_update(void* self) {
         std::scoped_lock lk{g_travel_mu};
         std::memcpy(at, g_travel_to, sizeof at);
     }
-    if (!fire_map_guarded(self, want, at)) slog(want == 2 ? "fast_travel: the fast travel couldn't be started" : "open_map: the map couldn't be opened");
+    if (!fire_map_guarded(self, want, at)) {
+        slog(want == 2 ? "fast_travel: the fast travel couldn't be started" : "open_map: the map couldn't be opened");
+        if (g_sticky_ours.load()) clear_close_sticky("the map event wasn't fired");
+    }
 }
 bool hook_wait_for_pause(FH2Mod* m) {
     void** slot = reinterpret_cast<void**>(g_base + 0x2D2F6F8 + 0x70);
@@ -4823,11 +4927,18 @@ constexpr int kButtonB                       = 45;
 using PageButtonFn = bool (*)(void* page, int button, bool pressed);
 PageButtonFn o_hud_page_button = nullptr;
 
+thread_local bool g_in_on_button = false;   // in a page's on_button (close_menus is asked for only from there or a box)
 bool call_on_button(FH2PageButtonFn fn, void* user, const char* key, int button, int* result) {
+    // a close request is only ever this call's: one left from anywhere else is dropped first
+    g_close_wanted = false;
+    g_in_on_button = true;
     __try {
         *result = fn(user, key, button);
+        g_in_on_button = false;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_in_on_button = false;
+        g_close_wanted = false;
         return false;
     }
 }
@@ -5448,7 +5559,8 @@ void hook_hub() {
     }
     hook_tiles(m);
     hook_exit_tile(m);
-    g_wait_hooked = hook_wait_for_pause(m);
+    check_called_code();
+    g_wait_hooked = g_transition_code.load() && hook_wait_for_pause(m);
     // The freeroam HUD shown: for the HUD's notice, and for the crash guard when a mod's page is on a tile (its mark
     // comes off once the player is back driving). The notice's property is made on the game's thread (d_hud_shown).
     bool tile_page = false;
@@ -7004,6 +7116,10 @@ int pages_add_text(FH2Mod* m, const char* name, FH2PageTextFn get, void* user) {
 
 // API: close the pause menu from a page's on_button (back through the flow's sticky check; see write_pause_flow).
 int pages_open_map(FH2Mod* m) {
+    if (playing_online()) {
+        log_line(m->name, "open_map: not while playing online");
+        return 0;
+    }
     if (!g_wait_hooked) {
         log_line(m->name, "open_map: the map button's code couldn't be hooked this session");
         return 0;
@@ -7014,7 +7130,11 @@ int pages_open_map(FH2Mod* m) {
 }
 int pages_fast_travel(FH2Mod* m, const float* at) {
     if (!at || !std::isfinite(at[0]) || !std::isfinite(at[1]) || !std::isfinite(at[2])) return 0;
-    if (!g_wait_hooked || !g_flow_travel) {
+    if (playing_online()) {
+        log_line(m->name, "fast_travel: not while playing online");
+        return 0;
+    }
+    if (!g_wait_hooked || !g_flow_travel || !g_travel_code.load() || !g_sticky_code.load()) {
         log_line(m->name, "fast_travel: the game's fast travel couldn't be set up this session");
         return 0;
     }
@@ -7029,12 +7149,15 @@ int pages_fast_travel(FH2Mod* m, const float* at) {
 }
 
 int pages_close_menus(FH2Mod* m) {
-    if (!g_flow_close) {
-        log_line(m->name, "close_menus: the pause flow couldn't be changed this session; the page stays");
+    // only from on_button (not on_slot or on_open: a request from there was left set and closed the menus at a later
+    // press) or a box's on_choose over the page; the request is reset as each of those is called
+    if (!((g_in_on_button && g_in_callback && g_callback_page) || g_box_choosing)) {
+        log_line(m->name, "close_menus: only from a page's on_button or its message box's on_choose");
         return 0;
     }
-    if ((!g_in_callback || !g_callback_page) && !g_box_choosing) {
-        log_line(m->name, "close_menus: only from a page's on_button or its message box's on_choose");
+    if (!g_flow_close || !g_sticky_code.load()) {
+        log_line(m->name, g_flow_close ? "close_menus: the game's code for it isn't as expected this session; the page stays"
+                                       : "close_menus: the pause flow couldn't be changed this session; the page stays");
         return 0;
     }
     g_close_wanted = true;

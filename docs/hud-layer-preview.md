@@ -6,7 +6,7 @@ The layer is a heads-up display of your own, drawn by the game's own UI inside i
 
 ## What the preview is, and isn't
 
-- **Mods reach it through an interface, not the API:** `FH2Platform.HudLayer`, from `get_interface` (API 2). Platform 2.9.0 publishes version 2, which adds [the feed](#the-feed-290), and 2.9.1 version 3, which adds [the canvas](#the-canvas-291); the 2.8.0 test build had version 1. The platform publishes it itself, before any mod starts, so unlike other mods' interfaces it's there in `fh2mod_init`, and no mod can publish that name in its place.
+- **Mods reach it through an interface, not the API:** `FH2Platform.HudLayer`, from `get_interface` (API 2). Platform 2.9.0 publishes version 2, which adds [the feed](#the-feed-290), 2.9.1 version 3, which adds [the canvas](#the-canvas-291), and 2.9.3 version 4, which raises the canvas's limits and lets it show pictures; the 2.8.0 test build had version 1. The platform publishes it itself, before any mod starts, so unlike other mods' interfaces it's there in `fh2mod_init`, and no mod can publish that name in its place.
 - **Without a mod that adds a layer, it does nothing.** No HUD page is written for it, none of its hooks or threads is made, and `platform.log` has no `[HUD layer]` line.
 - **It isn't for every mod.** One layer is on screen at a time, so two mods with bars would keep taking the screen from each other. If your mod could use it, ask first, and expect the interface to be replaced by an API in a later platform.
 
@@ -33,7 +33,7 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
 ```
 
 - **On platform 2.8.0 and older**, `get_interface` returns null. Nothing in the header is linked, so a mod built with it still loads everywhere; it only has to work without the bar. If one of your features can't work without it, say so in your log or with `set_notice`.
-- **Don't look at `api_version` to find the layer:** the 2.8.0 test build said 9, as 2.8.0 does. Only the interface tells. Asking for `FH2_HUD_INTERFACE_VERSION` (3) needs 2.9.1; ask for 2 instead, and check `version` before using the canvas, if your mod should also run on 2.9.0 (and for 1, checking before the feed too, for the old test build). The example's `size < sizeof(FH2HudInterface)` check is for a mod that needs everything in its header: one that asks for an older version has to check `version` instead.
+- **Don't look at `api_version` to find the layer:** the 2.8.0 test build said 9, as 2.8.0 does. Only the interface tells. Asking for `FH2_HUD_INTERFACE_VERSION` (4) needs 2.9.3; ask for 3 (or 2) instead, and check `version` before using what came later, if your mod should also run on 2.9.1 or 2.9.2 (or 2.9.0) (and for 1, checking before the feed too, for the old test build). The example's `size < sizeof(FH2HudInterface)` check is for a mod that needs everything in its header: one that asks for an older version has to check `version` instead.
 - **Three checks before you rely on it:** the interface isn't null, `add_hud_layer` returned 1, and `hud_status` has `FH2_HUD_AVAILABLE`. The last one comes later in the session (see [Status](#status-on_status-and-the-lease)), and can go away again if the layer is turned off.
 
 ## Adding a layer
@@ -140,7 +140,9 @@ g_hud->show_hud_layer(g_mod, FH2_HUD_PART_CANVAS);   // FH2_HUD_PART_ALL leaves 
 
 - **Numbers** (`set_hud_canvas_numbers`, all of them in one call) are told to the page in the frame after they change, each one that changed, outside the 24-values budget. A number that doesn't change costs nothing, and one that does costs about what a playhead does (0.05 ms), so round to what can be seen: a tenth of a degree, half a pixel. **Texts** (`set_hud_canvas_text`, 256 characters) change on screen at most 10 times a second, like every text of the layer. **Switches** (`set_hud_canvas_switches`) are bits: bit 0 is `B0`. Everything is 0, empty and off until you set it, and a canvas that isn't on screen keeps what it showed.
 
-The limits above are 2.9.3's. On 2.9.1 and 2.9.2 a canvas had 32 numbers, 16 texts of 64 characters, 16 switches and 64 bindings, and one over them is left out of the HUD page there: check `api->platform_version` if your canvas needs more. The interface is version 3 on all three.
+The limits above are 2.9.3's, and come with interface version 4: check `version >= 4` if your canvas needs more. On 2.9.1 and 2.9.2 (version 3) a canvas had 32 numbers, 16 texts of 64 characters, 16 switches and 64 bindings, and one over them is left out of the HUD page there.
+
+**What a full canvas costs.** Nothing that doesn't change costs anything. Each number that changes costs about 0.05 ms in the frame it's told in, so the limits aren't a budget to spend every frame: 512 numbers all changing in one frame is about 25 ms, more than a whole 60 fps frame (16.7 ms). Keep what changes together to a few dozen numbers a frame, and round each one to what can be seen. Texts change at most 10 times a second, and switches are one value. Bindings cost on every change to the page, a little each, which is why there's a limit at all. As a reference point, not a benchmark: EventLab's Blueprint Builder canvas, about 1,020 bindings with tens of numbers moving each frame as the camera flies, held the game's 60 fps cap on its developer's PC.
 
 **What the check lets through.** The platform checks the XAML when it writes the HUD page, after every mod's `fh2mod_init`, because a page the game can't load takes the game down as the HUD opens. A canvas that doesn't pass is left out, with the reason in the log under your mod's name (`HUD canvas: left out of the HUD page: ...`), and the rest of your layer works as it would. It passes when:
 

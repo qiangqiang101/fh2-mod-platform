@@ -1639,10 +1639,12 @@ void hud_layer_start() {
 // session. The game is held there (its loading screen) until the checks end, either way, or kFindWaitMs.
 constexpr DWORD kFindWaitMs = 15000;
 std::atomic<bool> g_find_waited{false};
+std::atomic<bool> g_find_gave_up{false};   // a wait ran out: the game isn't held again this session
 void wait_for_code_checks() {
-    if (g_code_ok.load(std::memory_order_acquire) || g_eng.off()) return;
+    if (g_code_ok.load(std::memory_order_acquire) || g_eng.off() || g_find_gave_up.load()) return;
     const DWORD t0 = GetTickCount();
     while (!g_code_ok.load(std::memory_order_acquire) && !g_eng.off() && GetTickCount() - t0 < kFindWaitMs) Sleep(10);
+    if (!g_code_ok.load(std::memory_order_acquire) && !g_eng.off()) g_find_gave_up = true;
     if (!g_find_waited.exchange(true))
         hlog("the game asked for the layer before its code checks were done: held it %lu ms (%s)", static_cast<unsigned long>(GetTickCount() - t0),
              g_code_ok.load() ? "the layer is in the page" : g_eng.off() ? "the layer is off" : "still not done; the page goes without the layer");
