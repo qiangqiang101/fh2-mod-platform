@@ -935,6 +935,7 @@ typedef void (*FH2PageSlotFn)(void* user, const char* page_key, int slot, int va
 #define FH2_BUTTON_LB 5
 #define FH2_BUTTON_RB 6
 #define FH2_BUTTON_VIEW 7   /* the View button, on a page of your own design (API 12) */
+#define FH2_BUTTON_MENU 8   /* the Menu button, on a page of your own design (platform 2.9.3) */
 #define FH2_PAGE_IGNORED        0
 #define FH2_PAGE_HANDLED        1   /* nothing else happens */
 #define FH2_PAGE_HANDLED_SELECT 2   /* and the menus' select sound plays */

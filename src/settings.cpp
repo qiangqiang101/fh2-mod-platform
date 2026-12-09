@@ -4951,7 +4951,7 @@ bool call_on_button(FH2PageButtonFn fn, void* user, const char* key, int button,
 // arrows (23-26) and the number pad's 8/2/4/6 together, LB PageUp (19) and RB PageDown (20) (seen
 // on a pad in game). The table's other pairs, the shifts (116, 117) and the controls (118, 119),
 // aren't the bumpers.
-bool g_custom_handled[8] = {};   // per FH2_BUTTON_: the press was handled, so its release is too
+bool g_custom_handled[9] = {};   // per FH2_BUTTON_: the press was handled, so its release is too
 std::set<int> g_buttons_seen;
 
 int pad_button(int key) {
@@ -4963,6 +4963,7 @@ int pad_button(int key) {
         case 19: return FH2_BUTTON_LB;
         case 20: return FH2_BUTTON_RB;
         case 13: return FH2_BUTTON_VIEW;   // View (seen on a pad in game)
+        case 7: return FH2_BUTTON_MENU;    // Menu (seen on a pad in game, the pause page does nothing with it)
         default: return 0;
     }
 }
