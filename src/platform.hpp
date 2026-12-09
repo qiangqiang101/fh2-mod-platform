@@ -340,6 +340,7 @@ int title_add(FH2Mod* mod, const FH2TitleEntry* entry);
 const char* title_started_by(FH2Mod* mod);
 // After every fh2mod_init: writes the pages and hooks the game if any mod added a row.
 void settings_start(const FH2ModApi* api);
+void settings_game_language();   // l10n.cpp: the game picked its language: the HUD page again if it was written in another
 
 // The MODS tab (platform 2.5.0): every mod in fh2-mods, loaded or turned off there.
 struct ModEntry {

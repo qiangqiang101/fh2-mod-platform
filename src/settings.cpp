@@ -7362,6 +7362,11 @@ std::string names_text(const std::vector<std::string>& names) {
     return trf("{0} and {1} more", {which + ", " + names[2], std::to_string(names.size() - 3)});
 }
 
+// The language the HUD page was written in (the one mods' text started in), for settings_game_language
+std::mutex g_hud_write_mu;
+std::string g_hud_lang;
+bool g_hud_written = false;
+
 bool write_hud_notice() {
     std::vector<std::string> names, loaded;
     for (const ModEntry& e : g_entries) {
@@ -7534,7 +7539,12 @@ void settings_start(const FH2ModApi* api) {
     }
     if (!mods_page) remove_leftover_file("UI/Scenes/Anthem/A_ModOptions.xaml");
     first_run_cues(g_hub_files, g_settings_tile);
-    if (!write_hud_notice()) remove_leftover_file("UI/Scenes/Anthem/A_Hud.xaml");
+    {
+        std::scoped_lock lk{g_hud_write_mu};
+        g_hud_lang = l10n_language();
+        if (!write_hud_notice()) remove_leftover_file("UI/Scenes/Anthem/A_Hud.xaml");
+        g_hud_written = true;
+    }
     write_title_page();
     slog(std::to_string(n) + " row(s) from mods, " + std::to_string(g_entries.size()) + " mod(s) on the MODS tab" +
          (g_hub_files ? "" : " (not shown)"));
@@ -7546,6 +7556,23 @@ void settings_start(const FH2ModApi* api) {
 }
 
 FH2Mod* settings_owner() { return &g_owner_mod; }
+
+// The game picked its text language (l10n.cpp's watch). The HUD page was written before, in the language mods' text
+// started in: in another, it's written again (its notice, and the HUD layer's canvases, made again by their mods:
+// FH2HudCanvas.xaml_again), unless the game has built its HUD page already (then it follows at the next launch).
+void settings_game_language() {
+    std::scoped_lock lk{g_hud_write_mu};
+    const std::string now = l10n_language();
+    if (!g_hud_written || now == g_hud_lang) return;
+    if (!hud_layer_language_again()) {
+        slog("the HUD page was written in " + g_hud_lang + ", and the game had built it before its language (" + now +
+             ") was known: its mods' words on it follow from the next launch");
+        return;
+    }
+    slog("the HUD page was written in " + g_hud_lang + "; the game's language is " + now + ": written again");
+    g_hud_lang = now;
+    if (!write_hud_notice()) remove_leftover_file("UI/Scenes/Anthem/A_Hud.xaml");
+}
 
 // ---- the HUD layer's way in (hud_layer.hpp) -----------------------------------------------------
 namespace {

@@ -63,7 +63,8 @@ static_assert(offsetof(FH2HudState, countdown_label) == 992, "FH2HudState moved"
 static_assert(sizeof(FH2HudFeedLine) == 32, "FH2HudFeedLine moved");
 static_assert(offsetof(FH2HudInterface, play_ui_sound) == 64, "FH2HudInterface moved");   // version 1 ends here
 static_assert(sizeof(FH2HudInterface) == 112, "FH2HudInterface moved");
-static_assert(sizeof(FH2HudCanvas) == 32, "FH2HudCanvas moved");
+static_assert(FH2_HUD_CANVAS_SIZE_V1 == 32, "FH2HudCanvas moved");   // 2.9.1 ends here
+static_assert(sizeof(FH2HudCanvas) == 48, "FH2HudCanvas moved");
 
 // ---- game addresses (game+RVA; the full address in each comment) ------------------------------------
 constexpr uintptr_t kImageBase = 0x140000000;
@@ -1471,7 +1472,7 @@ int i_add_hud_canvas(FH2Mod* m, const FH2HudCanvas* c) {
     const int i = g_eng.layer_of(m);
     if (i < 0) return refuse("this mod has no HUD layer: call add_hud_layer first, with FH2_HUD_PART_CANVAS among its parts");
     if (!(g_eng.layer_parts(i) & FH2_HUD_PART_CANVAS)) return refuse("this mod's layer has no FH2_HUD_PART_CANVAS");
-    if (!c || c->size < sizeof(FH2HudCanvas)) return refuse("its FH2HudCanvas is too small: set size = sizeof(FH2HudCanvas)");
+    if (!c || c->size < FH2_HUD_CANVAS_SIZE_V1) return refuse("its FH2HudCanvas is too small: set size = sizeof(FH2HudCanvas)");
     if (!c->xaml || !*c->xaml) return refuse("it has no XAML");
     if (c->numbers > FH2_HUD_CANVAS_NUMBERS || c->texts > FH2_HUD_CANVAS_TEXTS || c->switches > FH2_HUD_CANVAS_SWITCHES)
         return refuse("it asks for " + std::to_string(c->numbers) + " numbers, " + std::to_string(c->texts) + " texts and " +
@@ -1485,6 +1486,7 @@ int i_add_hud_canvas(FH2Mod* m, const FH2HudCanvas* c) {
     cv.numbers    = static_cast<int>(c->numbers);
     cv.texts      = static_cast<int>(c->texts);
     cv.switches   = static_cast<int>(c->switches);
+    if (c->size >= sizeof(FH2HudCanvas)) cv.again = c->xaml_again, cv.user = c->user;
     log_line(m->name, "HUD canvas taken: " + std::to_string(c->numbers) + " numbers, " + std::to_string(c->texts) + " texts, " +
                           std::to_string(c->switches) + " switches, " + std::to_string(cv.xaml.size()) +
                           " bytes of XAML; it's checked when the HUD page is written");
@@ -1578,6 +1580,33 @@ void hud_layer_prepare(const FH2ModApi* api) {
         return;
     }
     api->set_notice(&g_layer_mod, "");   // a notice from an earlier left-out session goes (g_layer_mod never registers)
+}
+
+// The game picked another language than the HUD page was written in (settings_game_language): each canvas's XAML
+// again, from its mod, in that language, for the page to be written anew. False when it's too late: the game built
+// its HUD page already (it reads the file once, then).
+static bool call_again(const char* (*fn)(void*), void* user, const char** out) {   // (no C++ objects here: SEH)
+    __try {
+        *out = fn(user);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool hud_layer_language_again() {
+    if (g_page_read.load()) return false;
+    for (HudCanvas& cv : g_canvases) {
+        if (!cv.again) continue;
+        const char* x = nullptr;
+        if (!call_again(cv.again, cv.user, &x)) {
+            log_line(g_eng.layer_name(cv.layer), "HUD canvas: xaml_again crashed; its XAML stays as it was");
+            continue;
+        }
+        if (!x || !*x) continue;
+        cv.xaml = x;
+        log_line(g_eng.layer_name(cv.layer), "HUD canvas: XAML again in the game's language, " + std::to_string(cv.xaml.size()) + " bytes");
+    }
+    return !g_page_read.load();
 }
 
 bool hud_layer_wants_page() { return g_active.load() && !g_left_out && !game_mount().empty(); }

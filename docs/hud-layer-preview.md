@@ -130,6 +130,7 @@ g_hud->show_hud_layer(g_mod, FH2_HUD_PART_CANVAS);   // FH2_HUD_PART_ALL leaves 
 
 - **It's a part like the bar.** `show_hud_layer` brings it in and takes it out with the same fade, it follows the same lease, and one layer has the screen at a time: another mod's layer hides your canvas as it hides your bar. Each mod has its own canvas; the page holds them all, and shows the one whose layer has the screen.
 - **`add_hud_canvas`** only works from `fh2mod_init`, after `add_hud_layer` with `FH2_HUD_PART_CANVAS`, once. It copies the XAML.
+- **Words in the XAML** are in the language mods' text starts in, the game's last time: the page is written before the game picks its own. Give `xaml_again` (2.9.3) and the platform asks for the XAML again when the game picks another, before it builds its HUD page, and writes the page anew (`[MODS] the HUD page was written in de; the game's language is en: written again` in the log). Make it as you made `xaml`, with `tr()`, with the same numbers, texts and switches. Words you set at run time (`set_hud_canvas_text`) follow the language anyway.
 - **The XAML** is the content of a Grid over the whole HUD page, 1920 x 1080, under the layer's other parts. Give it one element or several. In it, bind your values by these names:
 
   | Name | What | Where it can go |

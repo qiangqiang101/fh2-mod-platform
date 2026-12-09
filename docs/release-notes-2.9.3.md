@@ -10,6 +10,7 @@ A release for mod makers, made for EventLab's route creator. API 12 lets a page 
 
 ### Fixed
 
+- **Mods' words on the HUD were in the last session's language.** The HUD page is written as the game starts, a second or two before the game picks its language, so after you changed the game's language a mod's words drawn on the HUD (EventLab's Blueprint Builder and route creator) stayed in the old one for that session, or showed as boxes where the old language's letters aren't in the new font. When the game picks another language than last time, the page is now written again in it, before the game builds its HUD.
 - **The HUD layer was missing after a quick start.** If you pressed A at the title screen straight away, the game could build its HUD before the platform was ready for it: with many mods installed, the platform's hook that hands pages its values went in seconds after the game started, behind every mod's hooks, and the HUD layer's own code checks took several seconds more. The HUD was then built without the layer for the whole session, so mods that draw on it (EventLab's screens, NitroSystem's effects) showed nothing until a restart. That hook now goes in first, as the game's code becomes ready and before any mod's hooks, and a page the game builds before the platform's checks are done waits for them on its loading screen (a second or two, at most 15). The HUD layer is always there now, and so are mods' texts on pages the game builds that early.
 
 ### What to do
@@ -41,6 +42,8 @@ Everything below is added: nothing you use changes. Check `api_version >= 12` (o
 A canvas can show pictures: a `local:FZMaterial`'s `ImageSource`, a texture path written out or bound to one of its texts (`{Binding T<i>}`), so the picture changes with the text.
 
 The canvas's limits are much higher: 512 numbers (`N0` to `N511`), 96 texts (`T0` to `T95`) of 256 characters each, 32 switches (`B0` to `B31`) and 1024 bindings in its XAML. The HUD page as a whole takes 4096 bindings, up from 640. The interface is still version 3. On 2.9.1 and 2.9.2 the limits were 32 numbers, 16 texts of 64 characters, 16 switches and 64 bindings, and a canvas over them is left out of the HUD page, so a mod that needs the new limits should check `api->platform_version` for 2.9.3 or later. A frame that changes many values still costs about 0.04 ms for each one told ([cost](hud-layer-preview.md)), so keep the numbers that move every frame few.
+
+A canvas can follow the game's language: `FH2HudCanvas.xaml_again`, new at the end of the struct, is asked for your XAML again when the game picks another language than the one the page was first written in (last session's), before the game builds its HUD page; make it as before, with `tr()`. A struct without it (`FH2_HUD_CANVAS_SIZE_V1`) is still taken, and an older platform ignores it. See [the canvas](hud-layer-preview.md).
 
 ### Building against the 2.9.3 headers
 

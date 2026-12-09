@@ -30,6 +30,8 @@ struct HudCanvas {
     int layer = 0;
     std::string xaml;
     int numbers = 0, texts = 0, switches = 0;
+    const char* (*again)(void*) = nullptr;   // FH2HudCanvas.xaml_again (2.9.3): the XAML in the game's language
+    void* user                  = nullptr;
 };
 constexpr int kHudFeedLines = 5;                     // FH2_HUD_MAX_FEED
 // Where the feed's bottom line sits: its foot this far above the bottom of the 1920 x 1080 page, its left at

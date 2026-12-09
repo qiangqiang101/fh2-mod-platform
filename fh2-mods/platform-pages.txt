@@ -1,0 +1,6 @@
+# written by the test
+opening	TestMod.dll	Crashy	0-0000000000000000	2026-11-07	1	01DD87E76746F0D0
+opening	TestMod.dll	Late	0-0000000000000000	2026-11-07	1	01DD87E722BB5550
+opening	TestMod.dll	Other	0-0000000000000000	2026-11-07	1	01DD87E76A41E150
+opening	testmod.dll	Stats	1-0000000000000000	2026-11-06
+skip	Gone.dll	List	1-1	2026-11-01

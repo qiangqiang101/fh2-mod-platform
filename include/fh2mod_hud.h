@@ -351,7 +351,18 @@ typedef struct FH2HudCanvas {
     uint32_t numbers;            /* how many numbers it binds, N0 on: 0 to FH2_HUD_CANVAS_NUMBERS */
     uint32_t texts;              /* T0 on: 0 to FH2_HUD_CANVAS_TEXTS */
     uint32_t switches;           /* B0 on: 0 to FH2_HUD_CANVAS_SWITCHES */
+    /* ---- from platform 2.9.3 (a struct up to `switches`, FH2_HUD_CANVAS_SIZE_V1, is still taken) ---- */
+    /* The HUD page is written before the game has picked its text language, in the language mods' text starts in
+       (the game's last time). When the game then picks another (the player changed it), the platform asks for your
+       XAML again, before the game builds its HUD page, and writes the page anew: make it as you made `xaml`, with
+       tr() (which gives the game's language by then), the same numbers, texts and switches. Called once at most, on a
+       thread of the platform's; the text is copied, and checked as `xaml` was. NULL, or a NULL or "" answer, keeps
+       `xaml`. Too late (the game built its HUD page first), the log says so and the page follows from the next
+       launch. */
+    const char* (*xaml_again)(void* user);
+    void* user;                  /* given to xaml_again */
 } FH2HudCanvas;
+#define FH2_HUD_CANVAS_SIZE_V1 (offsetof(FH2HudCanvas, xaml_again))
 
 /* A feed line (post_hud_feed, version 2). */
 typedef struct FH2HudFeedLine {
